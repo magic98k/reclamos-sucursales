@@ -518,7 +518,7 @@ const CAMPOS_POR_COMBINACION = {
   "Sucursal > Devolución no impactada > Pago en QR Mercado Pago": {
     obligatorios: ["idCompra", "importeDev", "fechaDevolucion", "billetera"],
     opcionales: ["importeCompra", "fechaCompra"],
-    orden: ["idCompra", "billetera", "fechaDevolucion", "importeDev", "importeCompra", "fechaCompra"]
+    orden: ["idCompra", "billetera", "fechaDevolucion", "importeDev", "fechaCompra", "importeCompra"]
   },
   "Sucursal > Devolución no impactada > Pago en QR Pin Pad": {
     obligatorios: ["medioPago", "primeros8", "ultimos4", "idCompra", "importeDev", "fechaDevolucion"],
@@ -707,7 +707,9 @@ const API_NAMES = {
   fechaDevolucion:     "Fecha_de_devolucion__c"
 };
 
-
+// Opciones completas de Medio de Pago. Se reconstruye dinámicamente según el
+// Sub Motivo 1 elegido (ver actualizarOpcionesMedioPago): cuando es "Pago con
+// Tarjeta" se excluye la opción "Otros".
 const MEDIO_PAGO_OPCIONES = [
   "Visa Crédito", "Visa Débito", "Visa Prepaga", "American Express", "Cabal",
   "Cabal Débito", "Cabal Prepaga", "Ciudadania Porteña",
@@ -716,7 +718,9 @@ const MEDIO_PAGO_OPCIONES = [
   "TCI", "Otros"
 ];
 
-
+// Validaciones de formato para campos que deben ser estrictamente numéricos
+// (más allá de que sean obligatorios u opcionales). Se chequean en el submit
+// y también se restringe lo que se puede tipear en tiempo real.
 const VALIDACIONES_CAMPO = {
   primeros8:          { regex: /^\d{8}$/,              mensaje: "Ingresá los 8 dígitos numéricos de la tarjeta." },
   ultimos4:           { regex: /^\d{4}$/,               mensaje: "Ingresá los 4 dígitos numéricos de la tarjeta." },
@@ -726,25 +730,26 @@ const VALIDACIONES_CAMPO = {
   importeExtraccion:  { regex: /^\d+(,\d{1,2})?$/,      mensaje: "Ingresá un importe válido, por ejemplo 12345,67 (máximo 2 decimales)." }
 };
 
-
+// Ids de Gerencia
 const GERENCIA = {
   FINANZAS:      "a05V900000P8Vh0IAF",
   MESA_DE_AYUDA: "a05V900000P8VhbIAF"
 };
 
-
+// Ids de RecordType según el Tipo de caso
 const RECORD_TYPE = {
   RECLAMO:  "012V9000001QnnlIAC",
   GESTION:  "012V9000001QnnkIAC",
   CONTACTO: "012V9000001QnnjIAC"
 };
 
-
+// Motivos de Super App que SIEMPRE son "Gestión de cliente" (sin excepción)
 const MOTIVOS_GESTION_SUPERAPP = new Set([
   "Desactivación de cuenta"
 ]);
 
-
+// Combinaciones puntuales "Subtipo > Motivo > SubMotivo1" que son Gestión de cliente
+// (cuando el Motivo tiene un Tipo MIXTO según el Sub Motivo 1 elegido)
 const COMBINACIONES_GESTION_SUPERAPP = new Set([
   "Super App > Acceso y Login > Olvido de contraseña",
   "Super App > Acceso y Login > Pausar/Bloquear cuenta",
@@ -755,15 +760,15 @@ const COMBINACIONES_GESTION_SUPERAPP = new Set([
   "Super App > Perfil de Usuario > Baja de cuenta (verificar con legales si se puede dar de baja con saldo)"
 ]);
 
-
+// Motivo "Otros" (Contacto del cliente) usa un RecordType propio, distinto de los otros dos
 const MOTIVOS_CONTACTO = new Set(["Otros"]);
 
-
+// Contexto fijo que NO cambia según la combinación
 const CONTEXTO_FIJO = {
   OwnerId: "005V900000O4fRmIAJ"
 };
 
-
+// Resuelve qué RecordType corresponde según Subtipo/Motivo/SubMotivo1
 function resolverRecordType(subtipo, motivo, subMotivo1) {
   if (subtipo === 'Super App') {
     if (MOTIVOS_CONTACTO.has(motivo)) {
@@ -777,23 +782,24 @@ function resolverRecordType(subtipo, motivo, subMotivo1) {
       return RECORD_TYPE.GESTION;
     }
   }
-  return RECORD_TYPE.RECLAMO; 
+  return RECORD_TYPE.RECLAMO; // Sucursal siempre, y el resto de Super App
 }
 
-
+// Resuelve qué Gerencia corresponde según Subtipo/Motivo/SubMotivo1
 function resolverGerencia(subtipo, motivo, subMotivo1) {
   if (subtipo === 'Sucursal') {
-    return GERENCIA.FINANZAS; 
+    return GERENCIA.FINANZAS; // toda la familia de Sucursal va a Finanzas
   }
   if (subtipo === 'Super App') {
     if (motivo === 'Problemas con Pagos en Coto') return GERENCIA.FINANZAS;
     if (motivo === 'Descuento no aplicado' && subMotivo1 === 'Bancario / A Medio de Pago') return GERENCIA.FINANZAS;
-    return GERENCIA.MESA_DE_AYUDA;
+    return GERENCIA.MESA_DE_AYUDA; // default para el resto de Super App
   }
   return GERENCIA.MESA_DE_AYUDA;
 }
 
-
+// Sector y DerivedTo dependen de qué Gerencia se resolvió: si es Mesa de Ayuda,
+// van con esos valores puntuales; si es Finanzas, se mantiene el default de siempre.
 function resolverSectorYAssignedTo(gerencia) {
   if (gerencia === GERENCIA.MESA_DE_AYUDA) {
     return { sector: 'Mesa de ayuda', assignedTo: '725 MESA DE AYUDA' };
@@ -801,7 +807,9 @@ function resolverSectorYAssignedTo(gerencia) {
   return { sector: 'Cajas', assignedTo: null };
 }
 
-
+/* =========================================================
+   LÓGICA DE CASCADA
+========================================================= */
 
 const selSubtipo    = document.getElementById('selSubtipo');
 const selMotivo     = document.getElementById('selMotivo');
@@ -813,7 +821,9 @@ const avisoDinamico  = document.getElementById('avisoDinamico');
 const selMedioPago   = document.querySelector('select[name="medioPago"]');
 const formReclamo    = document.getElementById('formReclamo');
 
-
+/* =========================================================
+   VALIDACIÓN EN TIEMPO REAL Y MENSAJES DE ERROR POR CAMPO
+========================================================= */
 
 function mostrarErrorCampo(input, mensaje) {
   const campoDiv = input.closest('.campo');
@@ -836,7 +846,7 @@ function limpiarErrorCampo(input) {
   input.style.borderColor = '';
 }
 
-
+// Solo permite dígitos mientras se tipea (Primeros 8/Últimos 4 dígitos, N° Cuotas)
 function restringirSoloEnteros(input) {
   if (!input) return;
   input.addEventListener('input', function () {
@@ -846,7 +856,7 @@ function restringirSoloEnteros(input) {
   });
 }
 
-
+// Solo permite dígitos y una coma decimal, con máximo 2 decimales (Importes)
 function restringirImporte(input) {
   if (!input) return;
   input.addEventListener('input', function () {
@@ -870,7 +880,8 @@ function restringirImporte(input) {
   restringirImporte(formReclamo.querySelector('[name="' + nombre + '"]'));
 });
 
-
+// Reconstruye las opciones de Medio de Pago: excluye "Otros" cuando el
+// Sub Motivo 1 elegido es "Pago con Tarjeta".
 function actualizarOpcionesMedioPago(subMotivo1) {
   if (!selMedioPago) return;
   const excluirOtros = subMotivo1 === 'Pago con Tarjeta';
@@ -911,18 +922,21 @@ function leerArchivoBase64(file) {
 const seccionDinamica     = document.getElementById('seccionDinamica');
 const seccionTipificacion = document.getElementById('seccionTipificacion');
 
-
+// Orden "de fábrica" de los campos dentro del grid dinámico, tal como están
+// escritos en el HTML. Se usa para restaurar el orden original en las
+// combinaciones que NO tienen un "orden" explícito en CAMPOS_POR_COMBINACION.
 const gridDinamico = document.querySelector('#seccionDinamica .grid-2');
 const ORDEN_DEFAULT_CAMPOS = Array.from(gridDinamico.querySelectorAll('.campo')).map(el => el.dataset.campo);
 
-
+// Reacomoda físicamente los .campo dentro del grid según el orden pedido
+// (o el orden original si la combinación no define uno propio).
 function reordenarCamposDinamicos(orden) {
   const secuencia = orden ? orden : ORDEN_DEFAULT_CAMPOS;
   secuencia.forEach(key => {
     const el = gridDinamico.querySelector('.campo[data-campo="' + key + '"]');
     if (el) gridDinamico.appendChild(el);
   });
- 
+  // Descripción siempre primero y Adjunto siempre último, sin importar el "orden".
   const campoDescripcion = gridDinamico.querySelector('.campo[data-campo="descripcion"]');
   const campoAdjunto     = gridDinamico.querySelector('.campo[data-campo="adjunto"]');
   if (campoDescripcion) gridDinamico.insertBefore(campoDescripcion, gridDinamico.firstChild);
@@ -989,11 +1003,25 @@ selSubMotivo1.addEventListener('change', function () {
   mostrarCamposDinamicos(clave, gerencia, this.value);
 });
 
+// Con Medio de Pago = "Dinero en Cuenta (Pago con transferencia)" no corresponde
+// pedir datos de tarjeta. Campos que se ocultan, según el Sub Motivo 1 activo:
+//  - "Pago en QR Pin Pad": Primeros 8 / Últimos 4 dígitos.
+//  - "Bancario" (Sucursal > Descuento no aplicado): además de Primeros 8 / Últimos 4,
+//    DNI y Nombre del titular de la tarjeta -> queda solo el ID de Compra.
+const MEDIO_PAGO_DINERO_EN_CUENTA = 'Dinero en Cuenta (Pago con transferencia)';
+const OCULTAR_CON_DINERO_EN_CUENTA = {
+  "Pago en QR Pin Pad": ["primeros8", "ultimos4"],
+  "Bancario":           ["primeros8", "ultimos4", "dniTitular", "nombreTitular"],
+  // Super App > Descuento no aplicado: mismo Sub Motivo, con otro nombre
+  "Bancario / A Medio de Pago": ["primeros8", "ultimos4", "dniTitular", "nombreTitular"]
+};
 
+// Cambiar el Medio de Pago a "Dinero en Cuenta" también debe recalcular los
+// campos visibles cuando el Sub Motivo 1 activo tiene una regla de arriba.
 selMedioPago.addEventListener('change', function () {
   if (seccionDinamica.style.display === 'none') return;
   const subMotivo1Actual = selSubMotivo1.value;
-  if (subMotivo1Actual !== 'Pago en QR Pin Pad') return;
+  if (!OCULTAR_CON_DINERO_EN_CUENTA[subMotivo1Actual]) return;
   const clave = selSubtipo.value + ' > ' + selMotivo.value + ' > ' + subMotivo1Actual;
   const gerencia = resolverGerencia(selSubtipo.value, selMotivo.value, subMotivo1Actual);
   mostrarCamposDinamicos(clave, gerencia, subMotivo1Actual);
@@ -1018,7 +1046,9 @@ function mostrarCamposDinamicos(clave, gerencia, subMotivo1) {
   let camposObligatorios = [...config.obligatorios, ...CAMPOS_SIEMPRE_OBLIGATORIOS];
   let camposOpcionales   = [...config.opcionales, ...CAMPOS_SIEMPRE_OPCIONALES];
 
-
+  // Regla transversal: si la Gerencia resuelta es Mesa de Ayuda, la Fecha de
+  // Incidencia es SIEMPRE obligatoria, sin importar qué diga la combinación
+  // puntual (incluso si ahí figuraba como opcional, como en "Denuncia").
   if (gerencia === GERENCIA.MESA_DE_AYUDA) {
     camposOpcionales = camposOpcionales.filter(c => c !== 'fechaHoraIncidente');
     if (!camposObligatorios.includes('fechaHoraIncidente')) {
@@ -1026,10 +1056,12 @@ function mostrarCamposDinamicos(clave, gerencia, subMotivo1) {
     }
   }
 
-
-  if (subMotivo1 === 'Pago en QR Pin Pad' && selMedioPago.value === 'Dinero en Cuenta (Pago con transferencia)') {
-    camposObligatorios = camposObligatorios.filter(c => c !== 'primeros8' && c !== 'ultimos4');
-    camposOpcionales   = camposOpcionales.filter(c => c !== 'primeros8' && c !== 'ultimos4');
+  // Regla puntual: Medio de Pago "Dinero en Cuenta (Pago con transferencia)" ->
+  // se ocultan los datos de tarjeta (ver OCULTAR_CON_DINERO_EN_CUENTA).
+  const camposDeTarjeta = OCULTAR_CON_DINERO_EN_CUENTA[subMotivo1];
+  if (camposDeTarjeta && selMedioPago.value === MEDIO_PAGO_DINERO_EN_CUENTA) {
+    camposObligatorios = camposObligatorios.filter(c => !camposDeTarjeta.includes(c));
+    camposOpcionales   = camposOpcionales.filter(c => !camposDeTarjeta.includes(c));
   }
 
   const camposAMostrar = [...camposObligatorios, ...camposOpcionales];
@@ -1069,7 +1101,9 @@ function mostrarCamposDinamicos(clave, gerencia, subMotivo1) {
   seccionDinamica.style.display = 'block';
 }
 
-
+/* =========================================================
+   SUBMIT — armado del payload final
+========================================================= */
 
 document.getElementById('formReclamo').addEventListener('submit', async function (e) {
   e.preventDefault();
@@ -1098,13 +1132,13 @@ document.getElementById('formReclamo').addEventListener('submit', async function
     if (!campo.value.trim()) marcarInvalido(campo, 'Este campo es obligatorio.');
   });
 
- 
+  // Formato numérico, aunque el campo sea opcional (si tiene valor, debe ser válido)
   Object.keys(VALIDACIONES_CAMPO).forEach(key => {
     const input = form.querySelector('[name="' + key + '"]');
     if (!input) return;
     const campoDiv = input.closest('.campo');
     if (!campoDiv || campoDiv.classList.contains('oculto')) return;
-    if (!input.value.trim()) return; 
+    if (!input.value.trim()) return; // vacío ya se marcó arriba si era obligatorio
     const { regex, mensaje } = VALIDACIONES_CAMPO[key];
     if (!regex.test(input.value.trim())) marcarInvalido(input, mensaje);
   });
@@ -1123,7 +1157,7 @@ document.getElementById('formReclamo').addEventListener('submit', async function
   const recordType = resolverRecordType(subtipo, selMotivo.value, selSubMotivo1.value);
   const { sector, assignedTo } = resolverSectorYAssignedTo(gerencia);
 
-
+  // Payload visible (datos del cliente)
   const payload = {
     nombre:   datos.get('nombre'),
     apellido: datos.get('apellido'),
@@ -1133,12 +1167,12 @@ document.getElementById('formReclamo').addEventListener('submit', async function
     sucursal: datos.get('sucursal'),
     descripcion: datos.get('descripcion'),
 
-    
+    // Tipificación
     COTO_subType__c:    subtipo,
     COTO_reason__c:      selMotivo.value,
     COTO_subReason1__c:  selSubMotivo1.value || undefined,
 
-    
+    // Contexto resuelto automáticamente (no lo ve ni lo toca el cliente)
     RecordTypeId:        recordType,
     COTO_Management__c:  gerencia,
     COTO_Sector__c:       sector,
@@ -1146,14 +1180,15 @@ document.getElementById('formReclamo').addEventListener('submit', async function
     OwnerId:              CONTEXTO_FIJO.OwnerId
   };
 
-
+  // Campos dinámicos visibles -> se agregan con su API Name real
   document.querySelectorAll('#seccionDinamica .campo:not(.oculto)').forEach(campoDiv => {
     const key = campoDiv.dataset.campo;
-    if (!API_NAMES[key]) return; 
+    if (!API_NAMES[key]) return; // descripcion y adjunto se manejan aparte
     const input = campoDiv.querySelector('input, select, textarea');
     if (input && input.value) {
       let valor = input.value;
- 
+      // Los importes se muestran al cliente con coma decimal (12345,67), pero
+      // Salesforce espera punto decimal (Decimal.valueOf) -> se convierte acá.
       if (key === 'importeCompra' || key === 'importeExtraccion') {
         valor = valor.replace(',', '.');
       }
@@ -1186,7 +1221,9 @@ async function enviarReclamo(payload, form) {
     const textoRespuesta = await response.text();
 
     if (!response.ok) {
-     
+      // El backend (Apex) devuelve el detalle real del error en el cuerpo de
+      // la respuesta ("Error: <mensaje>") -> se lo mostramos al usuario en
+      // vez de un "Error 500" genérico que no dice qué está fallando.
       const detalle = textoRespuesta && textoRespuesta.trim()
         ? textoRespuesta.replace(/^"|"$/g, '')
         : ('No pudimos registrar el reclamo (Error ' + response.status + ').');
@@ -1208,7 +1245,9 @@ async function enviarReclamo(payload, form) {
   }
 }
 
-
+/* =========================================================
+   NUEVO RECLAMO / IMPRIMIR COMPROBANTE
+========================================================= */
 
 document.getElementById('btnImprimir').addEventListener('click', function () {
   window.print();
