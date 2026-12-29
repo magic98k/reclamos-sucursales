@@ -43,13 +43,16 @@ button:disabled{opacity:.6;cursor:default}#err{color:var(--det);font-weight:500}
 <button id="ent">Ingresar</button><p id="err" role="alert"></p><p id="nota">El código es personal. Si venció o no lo tenés, pedilo al equipo de Salesforce.</p></form>
 <main class="in" id="app" hidden>
 <div class="fil">
-<label for="dias">Período<select id="dias"><option value="7">Últimos 7 días</option><option value="14">Últimos 14 días</option><option value="30" selected>Últimos 30 días</option><option value="90">Últimos 90 días</option></select></label>
+<label for="dias">Período<select id="dias"><option value="7">Últimos 7 días</option><option value="14">Últimos 14 días</option><option value="30" selected>Últimos 30 días</option><option value="90">Últimos 90 días</option><option value="p">Elegir fechas</option></select></label>
+<label for="desde" id="ld" hidden>Desde<input id="desde" type="date"></label>
+<label for="hasta" id="lh" hidden>Hasta<input id="hasta" type="date"></label>
 <label for="suc" id="lsuc">Sucursal<select id="suc"></select></label>
 </div>
 <style>
 .sum{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:32px;background:var(--soft);border-radius:12px;padding:clamp(18px,3vw,32px)}
 .big{font-size:clamp(68px,11vw,116px);font-weight:700;line-height:1;letter-spacing:-.03em}
 #base{margin-top:clamp(12px,1.6vw,20px)}
+#ferr{color:var(--det);font-weight:500;margin-bottom:14px}#ferr:empty{display:none}
 .big small{font-size:clamp(20px,2.4vw,28px);font-weight:500;letter-spacing:0;color:var(--mut)}
 .mix{display:flex;height:16px;border-radius:4px;overflow:hidden;margin:16px 0 10px;gap:2px}
 .key{display:grid;gap:2px;font-size:15px}.key div{display:flex;justify-content:space-between}
@@ -60,6 +63,7 @@ button:disabled{opacity:.6;cursor:default}#err{color:var(--det);font-weight:500}
 .dl{font-weight:700;margin-top:6px}.b-det{background:var(--det)}.b-pas{background:var(--pas)}.b-pro{background:var(--pro)}
 @media(max-width:640px){.sum{grid-template-columns:minmax(0,1fr)}}
 </style>
+<p id="ferr" role="status"></p>
 <section class="sum"><div><h2 id="nt">Nota promedio</h2><div class="big"><span id="nps"></span><small> de 10</small></div><p id="base"></p><p class="dl" id="delta"></p><div class="mix" id="mix"></div><div class="key" id="key"></div></div>
 <div><h2>Respuestas por nota</h2><div class="hist" id="hist"></div></div></section>
 <style>
@@ -80,7 +84,7 @@ details{font-size:14px;margin-top:6px}summary{cursor:pointer;min-height:32px;col
 @media print{:root{color-scheme:light!important}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}.fil,.acc,details,#lista{display:none!important}.ej{break-inside:auto}.ej>div,.sum{break-inside:avoid}}
 </style>
 <section class="ej">
-<div class="an"><h2>Evolución semanal de la nota promedio</h2><p class="sub">Últimos 90 días, sin importar el período elegido. Punto vacío: menos de 10 respuestas.</p><svg id="evo" tabindex="0" role="img" aria-label="Nota promedio por semana. Usá las flechas para recorrer las semanas."></svg><p id="lec" role="status"></p><details><summary>Ver los datos en una tabla</summary><table class="dt"><thead><tr><th>Semana del</th><th>Promedio</th><th>Respuestas</th></tr></thead><tbody id="evt"></tbody></table></details></div>
+<div class="an"><h2 id="evh">Evolución de la nota promedio</h2><p class="sub">En el período elegido. Punto vacío: menos de 10 respuestas.</p><svg id="evo" tabindex="0" role="img" aria-label="Evolución de la nota promedio. Usá las flechas para recorrer los puntos."></svg><p id="lec" role="status"></p><details><summary>Ver los datos en una tabla</summary><table class="dt"><thead><tr><th>Fecha</th><th>Promedio</th><th>Respuestas</th></tr></thead><tbody id="evt"></tbody></table></details></div>
 <div id="ccan"><h2>Nota promedio por canal</h2><p class="sub">En el período elegido</p><div id="can"></div></div>
 <div id="ctem"><h2>Temas a mejorar</h2><p class="sub" id="tes"></p><div id="tem"></div></div>
 <div class="an" id="csuc"><h2>Nota promedio por sucursal</h2><p class="sub" id="sus"></p><div id="ran"></div></div>
@@ -108,32 +112,57 @@ td.t{width:60%}.no{color:var(--mut)}
 const ENDPOINT='https://coto--uat.sandbox.my.salesforce-sites.com/visorencuestas/services/apexrest/visor-encuestas';
 const $=i=>document.getElementById(i),CH=['Digital','Sucursal','SuperApp'],CANAL={'COTO Online':'Digital','Sucursales':'Sucursal','SuperApp':'SuperApp'};
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
-let D=[],codigo='';
+let D=[],B=[],codigo='';
+const TOPE=365,isoD=d=>{const x=new Date();x.setDate(x.getDate()-d);return [x.getFullYear(),x.getMonth()+1,x.getDate()].map(v=>String(v).padStart(2,'0')).join('-')};
 const g=n=>n<7?'det':n<9?'pas':'pro',N={pro:'Promotores',pas:'Pasivos',det:'Detractores'};
 const dia=s=>{const [y,m,d]=s.split('-').map(Number);return Math.round((new Date().setHours(0,0,0,0)-new Date(y,m-1,d))/864e5)};
 const f=x=>x.f.split('-').reverse().join('/');
-async function pedir(){
- const r=await fetch(ENDPOINT,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({codigo}),cache:'no-store'});
+async function pedir(rango={}){
+ const r=await fetch(ENDPOINT,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({codigo,...rango}),cache:'no-store'});
  if(r.status==401)throw Error('El código no es válido o está vencido.');
  if(!r.ok)throw Error('No pudimos traer las encuestas. Probá de nuevo en unos minutos.');
  return r.json();
 }
+const mapa=j=>j.encuestas.map(e=>({c:CANAL[e.canal]||e.canal,n:e.nota,t:e.comentario||'',s:e.sucursal||'',f:e.fecha,d:dia(e.fecha)}));
+// P: período en días hacia atrás, de b (desde) a a (hasta). cob: hasta qué día hay datos cargados.
+let P={a:0,b:29},cob=90,turno=0;
 async function cargar(){
- const j=await pedir();
- D=j.encuestas.map(e=>({c:CANAL[e.canal]||e.canal,n:e.nota,t:e.comentario||'',s:e.sucursal||'',f:e.fecha,d:dia(e.fecha)}));
- const v=$('suc').value,ss=[...new Set(D.filter(x=>x.c=='Sucursal'&&x.s).map(x=>x.s))].sort((a,b)=>a.localeCompare(b,'es',{numeric:true}));
+ const j=await pedir();B=mapa(j);
+ $('st').textContent='Actualizado '+j.actualizado;
+ await rango(j.incompleto);
+}
+async function rango(corto){
+ const yo=++turno,p=$('dias').value=='p';$('ld').hidden=$('lh').hidden=!p;$('ferr').textContent='';
+ let n={a:0,b:+$('dias').value-1},av=corto?'Hay más de 5.000 encuestas en los últimos 90 días: se muestran las más recientes.':'';
+ if(p){
+  for(const i of['desde','hasta']){$(i).min=isoD(TOPE);$(i).max=isoD(0)}
+  if(!$('desde').value&&!$('hasta').value){$('desde').value=isoD(29);$('hasta').value=isoD(0)}
+  if(!$('desde').value||!$('hasta').value){$('ferr').textContent='Completá las dos fechas.';return}
+  n={a:dia($('hasta').value),b:dia($('desde').value)};
+  if(n.a<0||n.b>TOPE){$('ferr').textContent='Elegí fechas de los últimos 12 meses.';return}
+  if(n.b<n.a){$('ferr').textContent='La fecha Desde tiene que ser anterior a Hasta.';return}
+ }
+ let d=B,c=90;
+ if(n.b>90){
+  c=Math.min(TOPE,2*n.b-n.a+1);$('ferr').textContent='Buscando encuestas…';
+  let j;try{j=await pedir({desde:isoD(c),hasta:isoD(n.a)})}catch(e){if(yo==turno){if(/válido/.test(e.message))salir(e.message);else $('ferr').textContent=msj(e)}return}
+  if(yo!=turno)return;
+  d=mapa(j);av=j.incompleto?'El período tiene más de 5.000 encuestas: se muestran las más recientes.':'';
+  if(!j.desde){c=90;av='Por ahora Salesforce entrega solo los últimos 90 días. Falta actualizar la clase del visor.'}
+ }
+ D=d;cob=c;P=n;$('ferr').textContent=av;
+ const v=$('suc').value,ss=[...new Set([...B,...D].filter(x=>x.c=='Sucursal'&&x.s).map(x=>x.s))].sort((a,b)=>a.localeCompare(b,'es',{numeric:true}));
  $('suc').innerHTML='<option value="">Todas</option>'+ss.map(s=>`<option>${esc(s)}</option>`).join('');$('suc').value=ss.includes(v)?v:'';
- $('st').textContent='Actualizado '+j.actualizado+(j.incompleto?'. Se muestran solo las 5.000 más recientes':'');
  draw();
 }
 const msj=e=>e instanceof TypeError?'No hay conexión con el servicio. Probá de nuevo en unos minutos.':e.message;
-function salir(m=''){codigo='';D=[];$('rows').innerHTML='';$('app').hidden=$('tabs').hidden=true;$('login').hidden=false;$('cod').value='';$('st').textContent='';$('err').textContent=m}
+function salir(m=''){codigo='';D=B=[];turno++;$('rows').innerHTML='';$('app').hidden=$('tabs').hidden=true;$('login').hidden=false;$('cod').value='';$('st').textContent='';$('err').textContent=m}
 $('login').onsubmit=async e=>{e.preventDefault();$('err').textContent='';$('ent').disabled=true;$('ent').textContent='Ingresando…';codigo=$('cod').value.trim();
  try{await cargar();$('cod').value='';$('login').hidden=true;$('app').hidden=$('tabs').hidden=false}catch(x){codigo='';$('err').textContent=msj(x)}
  $('ent').disabled=false;$('ent').textContent='Ingresar'};
 $('act').onclick=async()=>{$('act').disabled=true;try{await cargar()}catch(x){/válido/.test(x.message)?salir(x.message):$('st').textContent=msj(x)}$('act').disabled=false};
 $('sal').onclick=()=>salir();
-let ch='',list=[];const F=['dias','suc','tipo','com','tema','q'];
+let ch='',list=[];const F=['suc','tipo','com','tema','q'];
 const no=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase(),MIN=5;
 // Temas por palabras clave, sobre el texto en minúsculas y sin acentos. Un comentario puede entrar en más de uno.
 const TEMAS={'Faltantes y stock':/\bfalt|stock|no vino/,'Envío y entrega':/\benvi|entreg|demor|repartidor|nunca lleg/,'Precios y promociones':/preci|ofert|descuent|cupon|promo|2x1|cobr|\bcar[oa]s?\b/,'Atención':/atencion|cajer[oa]|emplead|\btrato|atendi|personal\b/,'Cajas y filas':/\bcajas?\b|\bfilas?\b|\bcolas?\b/,'App y pagos':/\bapp\b|aplicacion|tarjeta|\bpag(ar|o|os|ue)\b|facial|identidad/,'Calidad y vencimiento':/venc|calidad|fresc|mal estado|podrid|\brot[oa]s?\b/};
@@ -145,7 +174,7 @@ function evo(){
  const v=$('evo'),w=v.clientWidth,H=250,L=44,Rr=26,T0=24,B=34;if(!w)return;
  const P=W.filter(p=>p.n!=null);if(!P.length){v.innerHTML='';$('lec').textContent='Todavía no hay encuestas para mostrar.';return}
  const lo=0,hi=10;
- const X=i=>L+(w-L-Rr)*i/(W.length-1),Y=n=>T0+(H-T0-B)*(hi-n)/(hi-lo),st=2;let o='';
+ const X=i=>L+(W.length>1?(w-L-Rr)*i/(W.length-1):(w-L-Rr)/2),Y=n=>T0+(H-T0-B)*(hi-n)/(hi-lo),st=2;let o='';
  for(let n=Math.ceil(lo/st)*st;n<=hi;n+=st)o+=`<line x1="${L}" x2="${w-Rr}" y1="${Y(n)}" y2="${Y(n)}" stroke="var(--${n?'line':'mut'})"/><text x="${L-8}" y="${Y(n)+4}" text-anchor="end">${n}</text>`;
  const c=Math.ceil(W.length/Math.max(2,Math.floor(w/90)));W.forEach((p,i)=>{if((W.length-1-i)%c==0)o+=`<text x="${X(i)}" y="${H-8}" text-anchor="middle">${p.f}</text>`});
  let d='',up=0;W.forEach((p,i)=>{if(p.n==null)up=0;else{d+=(up?'L':'M')+X(i)+' '+Y(p.n);up=1}});
@@ -153,15 +182,24 @@ function evo(){
  o+=`<line x1="${X(s)}" x2="${X(s)}" y1="${T0}" y2="${H-B}" stroke="var(--mut)" stroke-dasharray="3 3"/><path d="${d}" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linejoin="round"/>`;
  W.forEach((p,i)=>{if(p.n!=null)o+=`<circle cx="${X(i)}" cy="${Y(p.n)}" r="${i==s?6:4}" fill="var(--${p.t<10?'bg':'ink'})" stroke="var(--ink)" stroke-width="2"/>`});
  o+=`<text class="v" x="${Math.min(X(s),w-18)}" y="${Y(W[s].n)-12}" text-anchor="middle">${sg(W[s].n)}</text>`;v.innerHTML=o;
- $('lec').textContent=`Semana del ${W[s].f}: nota promedio ${sg(W[s].n)}, ${rs(W[s].t)}`;
+ $('lec').textContent=`${W[s].q}: nota promedio ${sg(W[s].n)}, ${rs(W[s].t)}`;
 }
-function ejecutivo(b,base,p){
- const pr=base.filter(x=>x.d>=p&&x.d<2*p),a=prom(b),z=prom(pr);
- $('delta').textContent=p<=45&&a!=null&&z!=null?(un(a)==un(z)?'Igual que':un(Math.abs(a-z))+' puntos '+(a>z?'más que':'menos que'))+` en los ${p} días anteriores (${sg(z)}, ${rs(pr.length)})`:'';
- W=[...Array(13)].map((_,i)=>{const k=12-i,x=base.filter(e=>Math.floor(e.d/7)==k),q=new Date();q.setDate(q.getDate()-k*7-6);return {f:String(q.getDate()).padStart(2,'0')+'/'+String(q.getMonth()+1).padStart(2,'0'),n:prom(x),t:x.length}});sel=-1;evo();
- $('evt').innerHTML=W.map(x=>`<tr><td>${x.f}</td><td>${sg(x.n)}</td><td>${x.t}</td></tr>`).join('');
+const MES=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
+// Agrupa la evolución por día, semana o mes según el largo del período
+function grupos(base){
+ const l=P.b-P.a+1,o=[],dd=d=>isoD(d).slice(5).split('-').reverse().join('/');
+ const add=(b,a,f,t)=>{const x=base.filter(e=>e.d<=b&&e.d>=a);o.push({f,t:x.length,n:prom(x),q:t})};
+ if(l>120){for(let b=P.b;b>=P.a;){const [y,m]=isoD(b).split('-').map(Number),a=Math.max(P.a,dia(isoD(b).slice(0,8)+'01')-new Date(y,m,0).getDate()+1);add(b,a,MES[m-1]+' '+String(y).slice(2),MES[m-1]+' '+y);b=a-1}return ['mensual',o]}
+ const k=l>14?7:1;for(let a=P.a;a<=P.b;a+=k){const b=Math.min(P.b,a+k-1);add(b,a,dd(b),k>1?`Del ${dd(b)} al ${dd(a)}`:dd(b))}
+ return [k>1?'semanal':'diaria',o.reverse()];
+}
+function ejecutivo(b,base){
+ const p=P.b-P.a+1,pr=base.filter(x=>x.d>P.b&&x.d<=P.b+p),a=prom(b),z=prom(pr);
+ $('delta').textContent=P.b+p<=cob&&a!=null&&z!=null?(un(a)==un(z)?'Igual que':un(Math.abs(a-z))+' puntos '+(a>z?'más que':'menos que'))+` en ${p==1?'el día anterior':`los ${p} días anteriores`} (${sg(z)}, ${rs(pr.length)})`:'';
+ const [tipo,gr]=grupos(base);W=gr;sel=-1;$('evh').textContent=`Evolución ${tipo} de la nota promedio`;evo();
+ $('evt').innerHTML=W.map(x=>`<tr><td>${x.q}</td><td>${sg(x.n)}</td><td>${x.t}</td></tr>`).join('');
  $('ccan').hidden=!!ch;$('ctem').classList.toggle('an',!!ch);
- $('can').innerHTML=CH.map(c=>barra(c,D.filter(x=>x.c==c&&x.d<p))).join('');
+ $('can').innerHTML=CH.map(c=>barra(c,D.filter(x=>x.c==c&&x.d>=P.a&&x.d<=P.b))).join('');
  const m=b.filter(x=>x.n<9&&x.t),q=Object.entries(TEMAS).map(([t,r])=>[t,m.filter(x=>r.test(no(x.t))).length]).filter(x=>x[1]).sort((x,y)=>y[1]-x[1]),mx=q[0]?.[1];
  $('tes').textContent=m.length?`${m.length} ${m.length==1?'comentario':'comentarios'} con nota de 0 a 8. Clasificación orientativa, por palabras clave. Tocá un tema para leerlos.`:'No hay comentarios con nota de 0 a 8 en este período.';
  $('tem').innerHTML=q.map(([t,n])=>`<button class="bar" data-t="${t}"><span>${t}</span><div class="cant"><i style="width:${n/mx*100}%"></i></div><b>${n}</b></button>`).join('');
@@ -174,7 +212,7 @@ function draw(){
  $('tabs').innerHTML=['',...CH].map(c=>`<button data-c="${c}" aria-pressed="${c==ch}">${c||'Todos los canales'}</button>`).join('');
  $('lsuc').hidden=ch!='Sucursal';$('lsuc').style.display=ch=='Sucursal'?'':'none';
  const su=ch=='Sucursal'?$('suc').value:'';
- const b=D.filter(x=>(!ch||x.c==ch)&&x.d<+$('dias').value&&(!su||x.s==su)),t=b.length,k={det:0,pas:0,pro:0},h=Array(11).fill(0);
+ const b=D.filter(x=>(!ch||x.c==ch)&&x.d>=P.a&&x.d<=P.b&&(!su||x.s==su)),t=b.length,k={det:0,pas:0,pro:0},h=Array(11).fill(0);
  b.forEach(x=>{k[g(x.n)]++;h[x.n]++});
  const n=prom(b),base=D.filter(x=>(!ch||x.c==ch)&&(!su||x.s==su));
  $('nt').textContent='Nota promedio '+(ch||'general')+(su?' '+su:'');
@@ -183,7 +221,7 @@ function draw(){
  $('mix').innerHTML=['pro','pas','det'].map(z=>`<span class="b-${z}" style="width:${t?k[z]/t*100:0}%"></span>`).join('');
  $('key').innerHTML=['pro','pas','det'].map(z=>`<div><b class="${z}">${N[z]}</b><span>${k[z]} (${t?Math.round(k[z]/t*100):0}%)</span></div>`).join('');
  const m=Math.max(1,...h);$('hist').innerHTML=h.map((v,i)=>`<div><span>${v}</span><i class="b-${g(i)}" style="height:${v/m*100}%"></i><b>${i}</b></div>`).join('');
- ejecutivo(b,base,+$('dias').value);
+ ejecutivo(b,base);
  const te=TEMAS[$('tema').value],q=no($('q').value.trim()),ti=$('tipo').value;
  list=b.filter(x=>(!ti||(ti=='cri'?x.n<9:g(x.n)==ti))&&(!te||te.test(no(x.t)))&&(!$('com').value||x.t)&&(!q||no(x.t).includes(q)));
  $('cnt').textContent=list.length+(list.length==1?' encuesta':' encuestas');
@@ -193,9 +231,10 @@ function draw(){
 const cel=v=>{v=String(v).replace(/\s+/g,' ').trim();return /^[=+\-@]/.test(v)?"'"+v:v};
 $('tabs').onclick=e=>{const b=e.target.closest('button');if(b){ch=b.dataset.c;draw();$('tabs').querySelector('[aria-pressed=true]').focus()}};
 F.forEach(i=>$(i).addEventListener('input',()=>draw()));
+['dias','desde','hasta'].forEach(i=>$(i).addEventListener('change',()=>rango()));
 $('tem').onclick=e=>{const b=e.target.closest('button');if(b){$('tema').value=b.dataset.t;$('tipo').value='cri';$('com').value='1';$('q').value='';draw();$('lista').scrollIntoView();$('tema').focus({preventScroll:true})}};
 const ir=i=>{if(W[i]&&W[i].n!=null&&i!=sel){sel=i;evo()}};
-$('evo').onpointermove=$('evo').onpointerdown=e=>{const r=$('evo').getBoundingClientRect();ir(Math.max(0,Math.min(12,Math.round((e.clientX-r.left-44)/(r.width-70)*12))))};
+$('evo').onpointermove=$('evo').onpointerdown=e=>{const r=$('evo').getBoundingClientRect();ir(Math.max(0,Math.min(W.length-1,Math.round((e.clientX-r.left-44)/(r.width-70)*(W.length-1)))))};
 $('evo').onkeydown=e=>{const k={ArrowLeft:-1,ArrowRight:1}[e.key];if(!k)return;e.preventDefault();let i=(sel<0?W.findLastIndex(p=>p.n!=null):sel)+k;while(W[i]&&W[i].n==null)i+=k;ir(i)};
 const obs=new ResizeObserver(()=>evo());obs.observe($('evo'));
 $('pdf').onclick=()=>window.print();
